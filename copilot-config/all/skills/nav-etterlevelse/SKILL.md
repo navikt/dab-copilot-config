@@ -27,6 +27,27 @@ Hvis kallet feiler eller verktøyet ikke finnes, stopp og vis følgende melding 
 > Se oppsettinstruksjoner i repoet:
 > https://github.com/navikt/nav-etterlevelse-mcp#oppsett
 
+### Lesemodus og skrivemodus
+
+MCP-serveren kan nås på to måter:
+
+| Modus | Endepunkt | Verktøy |
+|---|---|---|
+| **Lesemodus** | Navs fleet-gateway (`/mcp/gw`) | Bare leseverktøy. `lock_document` og alle skriveverktøy mangler. |
+| **Skrivemodus** | Direkte (`/mcp`), foreløpig bare i dev | Alle verktøy |
+
+**Avgjør modus etter tilkoblingssjekken:** finnes `lock_document` blant verktøyene, er sesjonen i
+skrivemodus. Ellers er den i lesemodus. Si fra til brukeren hvilken modus sesjonen kjører i.
+
+Stegene 1–6 bruker bare leseverktøy og er like i begge moduser. Forskjellen kommer i steg 7:
+
+- **Skrivemodus:** gjennomgangen skriver godkjente SK-er til etterlevelsesløsningen (steg 7 og 8).
+- **Lesemodus:** gjennomgangen skriver godkjente SK-er til en fil som teamet legger inn manuelt
+  i etterlevelsesløsningen (se «Lesemodus: gjennomgang til fil» i steg 7). Steg 8 hoppes over.
+
+⛔ Prøv aldri å skrive i lesemodus, verken via andre verktøy eller REST. Lesemodus er et bevisst
+valg fra eierne av etterlevelsesløsningen.
+
 ### Kjøring under cplt og sandkasse-miljøer
 
 Fra august 2026 er Nav-ansatte pålagt å kjøre AI-agenter i sandkasse-miljø (cplt
@@ -225,12 +246,13 @@ pwd && ls -la
 Spør brukeren om:
 1. **GitHub-repoer** som skal vurderes (f.eks. `navikt/veilarbdialog`, `navikt/arbeidsrettet-dialog`)
 2. **Etterlevelsesdokumentasjon-ID** (UUID fra URL-en i etterlevelsesløsningen, f.eks. `a5cc7dfe-2fb9-4ff2-8eda-52d7079cda4c`)
-   - Hvis bruker **ikke har en ID** (nytt dokument skal opprettes): kall `get_my_teams` og
-     presenter listen til brukeren. **Spør eksplisitt hvilket team som skal stå som eier** —
-     legg aldri til alle team automatisk, og bruk aldri team-UUIDs fra behandlingskatalogen.
-     Bruk det valgte team-UUIDet når du oppretter
-     dokumentet med `create_etterlevelse_dokumentasjon`.
-3. **Gjennomgangstype**:
+   - Hvis bruker **ikke har en ID**: søk etter et påbegynt dokument for systemet med
+     `list_etterlevelse_dokumentasjoner` (`search` på systemnavn) og vis treffene. Bruker teamet
+     et av dem, behandle det som et påbegynt dokument.
+   - Finnes det ikke noe dokument, er dette et **nytt dokument**. Det opprettes først i steg 7
+     (skrivemodus) eller manuelt av teamet (lesemodus). Spør **ikke** om team, avdeling, seksjon
+     eller risikoeier nå. Det trengs først når dokumentet opprettes.
+3. **Gjennomgangstype** (bare for påbegynte dokumenter; i et nytt dokument er alle krav ubesvart):
    - **Ufullstendige krav** (standard) — vurder kun krav med tomme/mangelfulle begrunnelser
    - **Nye og oppdaterte krav** — identifiser krav som mangler etterlevelse (nye krav lagt til
      etter forrige gjennomgang, eller nye versjoner av eksisterende krav). Sammenlign gjeldende
@@ -271,7 +293,22 @@ Fortsett direkte til steg 3.
 
 ### Steg 3: Hent etterlevelsesdata og behandlingskatalogdata
 
+**Steg 3–6 skriver ingenting til etterlevelsesløsningen.** Forslag til endringer i dokumentet
+(egenskaper, behandlinger, ROS-lenker, prioritert kravliste) samles i rapporten i steg 6. De
+skrives i steg 7 og 8 (skrivemodus) eller legges inn manuelt av teamet (lesemodus).
+
+| | Påbegynt dokument | Nytt dokument |
+|---|---|---|
+| Dokument-ID | Finnes | Finnes ikke før steg 7 |
+| Kravliste | `list_krav` med `etterlevelseDokumentasjonId` | `list_krav` med foreslått `irrelevansFor` |
+| Eksisterende besvarelser | Hentes i 3a | Ingen. Alle krav er ubesvart. |
+| Behandlinger | Fra dokumentets `behandlingIds[]` og `dpBehandlingIds[]` | Søk i Behandlingskatalogen (3b) |
+| PVK | Kan finnes (3e) | Finnes ikke. Hopp over 3e. |
+
 #### 3a: Hent etterlevelsesdokumentasjonen med alle etterlevelser:
+
+Gjelder påbegynte dokumenter. For et nytt dokument: hent behandlingene først (3b), og gå
+deretter til «Verifiser dokumentegenskaper» og «Identifiser krav som skal vurderes».
 
 Bruk MCP-tool `get_etterlevelse_status_oversikt` med dokumentets UUID for initial henting.
 Verktøyet returnerer statuser (kravNummer, kravVersjon, status, suksesskriterieStatus) uten
@@ -309,7 +346,11 @@ ikke er i listen regnes som relevante. Sett `irrelevansFor` til kodene som ikke 
 **Viktig:** `behandlerPersonopplysninger` er et separat boolean-felt og MÅ være `true`
 hvis dokumentasjonen har en PVK.
 
-Vurder egenskapene basert på kodegjennomgangen og foreslå endringer til bruker.
+Vurder egenskapene ut fra kontekstfilene og Behandlingskatalogen (3b), og foreslå endringer til
+bruker. Juster forslaget hvis kodegjennomgangen i steg 4 viser noe annet. For et nytt
+dokument foreslår du hele `irrelevansFor` og `behandlerPersonopplysninger`. Bruker må bekrefte
+forslaget før du henter kravlisten, siden egenskapene avgjør hvilke krav som gjelder. Endres
+egenskapene senere, henter du kravlisten på nytt. Ta med de bekreftede egenskapene i rapporten.
 
 #### Hent kravdetaljer:
 
@@ -447,9 +488,16 @@ manglende oppføringer.
 
 **Steg 1 (alltid): Hent gjeldende kravliste:**
 
-Bruk `list_krav` med `etterlevelseDokumentasjonId` — returnerer kun gjeldende krav for dette dokumentet.
+- **Påbegynt dokument:** `list_krav` med `etterlevelseDokumentasjonId`. Returnerer kun gjeldende
+  krav for dette dokumentet.
+- **Nytt dokument:** `list_krav` med `irrelevansFor` (de bekreftede egenskapene). Returnerer de
+  samme kravene som dokumentet vil få når det opprettes med disse egenskapene.
+- **Påbegynt dokument med foreslått endring i `irrelevansFor`:** hent også `list_krav` med den
+  foreslåtte `irrelevansFor`, og vis forskjellen i rapporten: hvilke krav kommer til, og hvilke
+  faller bort. Krav som allerede har en besvarelse i dokumentet, blir stående i dokumentets
+  kravliste selv om de blir irrelevante.
 
-**Steg 2 (alltid): Sammenlign mot eksisterende etterlevelser:**
+**Steg 2 (påbegynt dokument): Sammenlign mot eksisterende etterlevelser:**
 Bruk etterlevelsene fra `get_etterlevelse_dokumentasjon` (feltet `etterlevelser` nestet i dokumentet).
 **Ikke** hent etterlevelser separat — det returnerer etterlevelser på tvers av alle dokumenter.
 Bygg et set av `(kravNummer, kravVersjon)`-par.
@@ -497,8 +545,10 @@ Sammenlign gjeldende kravliste mot eksisterende etterlevelser for å finne avvik
 #### 3b: Hent data fra Behandlingskatalogen
 
 Behandlingskatalogen inneholder strukturerte data om behandlingen som er svært verdifulle
-for etterlevelsesgjennomgangen. Hent behandlings-ID fra etterlevelsesdokumentasjonen
-(`behandlingIds[]`) og bruk MCP-tool `get_behandling` for å slå opp behandlingsdetaljer.
+for etterlevelsesgjennomgangen. For et påbegynt dokument henter du behandlings-ID fra
+etterlevelsesdokumentasjonen (`behandlingIds[]`) og bruker MCP-tool `get_behandling` for å slå
+opp behandlingsdetaljer. For et nytt dokument søker du med `search_behandlinger` (se under) og
+lar bruker bekrefte hvilke behandlinger som gjelder. Ta dem med i rapporten.
 
 **Behandlinger der Nav kun er databehandler (D-nummer):** Disse ligger i `dpBehandlingIds[]`,
 ikke `behandlingIds[]`. Slå dem opp med `get_dp_behandling` (fallback-søk: `search_dp_behandlinger`).
@@ -560,7 +610,8 @@ For å finne ROS-er for et team, bruk team-filtrert URL:
 ```
 https://apps.powerapps.com/play/e/default-62366534-1ec3-4962-8869-9b5535279d0b/a/f8517640-ea01-46e2-9c09-be6b05013566?app=567&Teamkatalogen_TeamID={TEAM-ID}&tenantId=62366534-1ec3-4962-8869-9b5535279d0b
 ```
-Team-ID finnes i etterlevelsesdokumentasjonen (`teams[]`).
+Team-ID finnes i etterlevelsesdokumentasjonen (`teams[]`). For et nytt dokument: spør bare etter
+ROS-ID-en, ikke etter team.
 
 TryggNok er en client-side app og kan ikke leses programmatisk. Men ROS-data er
 relevant for:
@@ -568,8 +619,9 @@ relevant for:
 - **K114** (PVK) — ROS og PVK henger sammen
 - **K253** (oppslagslogg) — risikoer knyttet til tilgang
 
-Legg ROS-lenken i etterlevelsesdokumentasjonens `risikovurderinger`-felt (array av
-markdown-lenker):
+ROS-lenken hører hjemme i etterlevelsesdokumentasjonens `risikovurderinger`-felt (array av
+markdown-lenker). Ta den med i rapportens forslag til dokumentegenskaper. Den skrives i steg 7
+eller 8 (skrivemodus) eller legges inn av teamet (lesemodus):
 ```json
 ["[Systemnavn (ROS)](https://apps.powerapps.com/play/f8517640-ea01-46e2-9c09-be6b05013566?app=567&ID=1720)"]
 ```
@@ -592,9 +644,10 @@ UI-et og hjelper teamet å finne de viktigste kravene raskt.
 ["253", "191", "190", "230", "128", "196"]
 ```
 
-Oppdateres med `write_etterlevelse_dokumentasjon` → feltet `prioritertKravNummer`.
+Skrives med `write_etterlevelse_dokumentasjon` → feltet `prioritertKravNummer` (skrivemodus,
+steg 8), eller sendes med når dokumentet opprettes i steg 7.
 
-Basert på data fra steg 3a, 3b og 3c, sett en **innledende prioritert kravliste** FØR
+Basert på data fra steg 3a, 3b og 3c, lag en **innledende prioritert kravliste** FØR
 kodegjennomgangen. Vurder systemets natur:
 
 - **Behandler personopplysninger?** → K102 (formål), K107 (grunnlag), K191 (lagringstid)
@@ -603,15 +656,18 @@ kodegjennomgangen. Vurder systemets natur:
 - **Databehandlere/tredjeparter?** → K190 (databehandleravtaler)
 - **Arkivverdig innhold?** → K128 (arkivrutiner), K230 (avlevering/sletting)
 
-Foreslå listen for bruker og oppdater `prioritertKravNummer` på etterlevelsesdokumentasjonen.
+Foreslå listen for bruker. Den skrives ikke nå, men tas med i rapporten.
 Listen justeres eventuelt etter kodegjennomgangen i steg 6 hvis alvorlige mangler avdekkes.
 
 #### 3e: Hent PVK-data (personvernkonsekvensvurdering)
 
-PVK er integrert i etterlevelsesløsningen. For å lese PVK-data må dokumentet låses
-med `lock_document` (dokumentets UUID) — dette gir tilgang til PVK-verktøyene.
+Gjelder påbegynte dokumenter. Et nytt dokument har ingen PVK.
 
-Bruk deretter `get_pvk_dokument` for å sjekke om PVK finnes og hente nøkkelfelter:
+PVK er integrert i etterlevelsesløsningen. Leseverktøyene for PVK tar dokumentets UUID som
+argument og krever ikke `lock_document`.
+
+Bruk `get_pvk_dokument` med `etterlevelseDokumentasjonId` for å sjekke om PVK finnes og hente
+nøkkelfelter:
 - `pvkVurdering`: `SKAL_UTFORE` / `SKAL_IKKE_UTFORE` / `ALLEREDE_UTFORT` / `LEGGE_OVER_EKSISTERENDE`
 - `status`: `UNDERARBEID` → `SENDT_TIL_PVO` → `VURDERT_AV_PVO` → `GODKJENT_AV_RISIKOEIER`
 - `ytterligereEgenskaper[]` — DPIA-triggende egenskaper (stor skala, sårbare, art.9 etc.)
@@ -620,6 +676,7 @@ Bruk deretter `get_pvk_dokument` for å sjekke om PVK finnes og hente nøkkelfel
 - `meldingerTilPvo[]` — innsendinger til personvernombudet med dato og merknad
 
 Hvis PVK finnes, hent risikoscenarioer med `list_risikoscenarioer` og tiltak med `list_tiltak`.
+Send `etterlevelseDokumentasjonId` (eller `pvkDokumentId` fra `get_pvk_dokument`) til begge.
 
 Hvert **risikoscenario** har:
 - `navn`, `beskrivelse` — beskrivelse av risikoen
@@ -819,8 +876,9 @@ ved behov — særlig når du vurderer suksesskriterier under K267:
 
 **⛔ ALDRI SKRIV TIL API UTEN BRUKERENS EKSPLISITTE GODKJENNING.**
 Generer ALLTID rapporten først. Vis den til brukeren. Vent på at brukeren bekrefter
-at rapporten er gjennomgått og godkjent av teamet. Gå DERETTER til steg 8 for
-opplasting — og KUN etter at bruker har gitt eksplisitt klarsignal (f.eks. «last opp»,
+at rapporten er gjennomgått og godkjent av teamet. Gå DERETTER til den interaktive
+gjennomgangen i steg 7. I skrivemodus skjer opplasting der og i steg 8, og KUN etter at
+bruker har gitt eksplisitt klarsignal (f.eks. «last opp»,
 «oppdater etterlevelsesløsningen», «godkjent»). Denne regelen gjelder uansett om
 bruker sier «full gjennomgang» eller annet — «gjennomgang» betyr IKKE «last opp».
 
@@ -849,6 +907,8 @@ Legg til eventuelle manglende funn i rapporten før du viser den til bruker.
 
 Opprett `oppfølging-E{nr}.md` i arbeidsmappen **før kodegjennomgangen starter** og fyll
 den inn fortløpende etterhvert som funn gjøres og krav gjennomgås. Ikke vent til slutten.
+Et nytt dokument har ikke E-nummer ennå. Bruk da systemnavnet: `oppfølging-{systemnavn}.md`.
+Det samme gjelder rapporten og besvarelsesfilen.
 
 Filen overlever sesjonsslutt og re-autentisering og kan brukes av teamet til å kvittere
 ut punkter etter gjennomgangen.
@@ -884,9 +944,15 @@ Generer en komplett rapport (`rapport-E{nr}-{teamnavn}.md`, f.eks.
 5. **Foreslåtte begrunnelser** – komplett tekst for ufullstendige krav, og forbedringsforslag for eksisterende (ved full gjennomgang)
 6. **Prioritert kravliste** – forslag til krav teamet bør fokusere på
 7. **Systemarkitektur** – ASCII-diagram
+8. **Forslag til dokumentegenskaper** – alt som skal inn i etterlevelsesdokumentasjonen, men ikke
+   er skrevet ennå: `beskrivelse`, `irrelevansFor`, `behandlerPersonopplysninger`, `behandlingIds`,
+   `dpBehandlingIds` (oppgi B- og D-nummer), `risikovurderinger` og `prioritertKravNummer`. For et
+   påbegynt dokument: vis bare endringer mot dagens verdier, og forskjellen i kravlisten hvis
+   `irrelevansFor` endres. For et nytt dokument: list også feltene teamet må fylle ut selv
+   (team, avdeling, seksjon, risikoeier og varslingsadresse).
 
 **Ved full gjennomgang (deep)**, inkluder også i rapporten:
-8. **Kvalitetsvurdering av eksisterende begrunnelser** — for hvert utfylt krav:
+9. **Kvalitetsvurdering av eksisterende begrunnelser** — for hvert utfylt krav:
    - ✅ **OK** — begrunnelsen er korrekt og godt underbygget
    - ⚠️ **Forbedringsforslag** — begrunnelsen er riktig, men kan styrkes (f.eks. for teknisk eller for vag)
    - 🔴 **Utdatert/feil** — begrunnelsen stemmer ikke med nåværende kode
@@ -944,6 +1010,32 @@ og korriger eventuelle feil. Gi beskjed når teamet er klart.
 
 Vent på teamets eksplisitte klarsignal før du starter den interaktive gjennomgangen.
 
+#### Forberedelse i skrivemodus: opprett eller lås dokumentet
+
+Gjelder bare skrivemodus. I lesemodus: gå til «Lesemodus: gjennomgang til fil».
+
+**Påbegynt dokument:** lås dokumentet med `lock_document`. Skriv deretter forslagene til
+dokumentegenskaper fra rapporten med `write_etterlevelse_dokumentasjon`, men bare de bruker
+godkjenner. Har `irrelevansFor` endret seg, henter du kravlisten på nytt før løkka.
+
+**Nytt dokument:** opprett dokumentet nå, rett før løkka. Det er først her agenten trenger
+team- og organisasjonsopplysninger.
+
+1. Sjekk på nytt med `list_etterlevelse_dokumentasjoner` at ingen har opprettet et dokument for
+   systemet mens gjennomgangen pågikk.
+2. Kall `get_my_teams` og vis listen. **Spør eksplisitt hvilket team som skal stå som eier.**
+   Legg aldri til alle team automatisk, og bruk aldri team-UUID-er fra Behandlingskatalogen.
+   Se «Dokumentegenskaper» for avdeling, seksjon, risikoeier og varslingsadresse.
+3. Vis alle feltene samlet og be om godkjenning før du oppretter.
+4. Opprett med `create_etterlevelse_dokumentasjon`. Send med egenskapene, behandlingene og den
+   prioriterte kravlisten fra rapporten.
+5. Lås det nye dokumentet med `lock_document`. Legg deretter inn feltene opprettingen ikke tar,
+   med `write_etterlevelse_dokumentasjon`: `risikovurderinger` (ROS-lenken) og eventuelt
+   `dpBehandlingIds`.
+6. Hent `list_krav` med den nye dokument-ID-en, og sjekk at kravlisten er den samme som i steg 3.
+   Er den ikke det, vis forskjellen og avklar med bruker før løkka starter.
+7. Oppdater navnet på rapport-, oppfølgings- og besvarelsesfilen med E-nummeret.
+
 **Ingen SK lastes opp uten eksplisitt godkjenning per SK i den interaktive gjennomgangen.**
 
 Rapporten (steg 6) er en oversikt og leveranse — den er **ikke** en per-SK-godkjenning. At alle
@@ -963,11 +1055,13 @@ analyse alene.
 Før et forslag til status eller begrunnelse vises, skal agenten:
 
 1. Hente kravteksten fra API-et. Hvilket verktøy avhenger av modus:
-   - **Skrivegjennomgang** (dokumentet er låst og SK-et skal kunne skrives): `begin_sk_review`.
-     Dette er eneste gyldige kilde til SK-presentasjonen i gjennomgangsløkka.
-   - **Ren utforskning** (brukeren vil bare «se nærmere på» et krav, dokumentet er ikke låst,
-     eller ingenting skal skrives ennå): `get_krav_for_gjennomgang` for kravkonteksten (hensikt,
-     utdypende beskrivelse, rettskilder) og **`get_krav` for SK-beskrivelsen**.
+   - **Skrivegjennomgang** (skrivemodus, dokumentet er låst og SK-et skal kunne skrives):
+     `begin_sk_review`. Dette er eneste gyldige kilde til SK-presentasjonen i gjennomgangsløkka.
+   - **Lesemodus og ren utforskning** (sesjonen er i lesemodus, brukeren vil bare «se nærmere på»
+     et krav, eller ingenting skal skrives ennå): `get_krav_for_gjennomgang` for kravkonteksten
+     (hensikt, utdypende beskrivelse, rettskilder) og **`get_krav` for SK-beskrivelsen**. Send
+     `etterlevelseDokumentasjonId` til `get_krav_for_gjennomgang` for påbegynte dokumenter, slik
+     at eksisterende besvarelse kommer med.
      `get_krav_for_gjennomgang` returnerer kun suksesskriterienes id, navn og
      `behovForBegrunnelse` — ikke selve beskrivelsen. `begin_sk_review` krever aktiv
      dokumentlås og utsteder et skrivetoken — ikke kall den bare for å lese.
@@ -1002,7 +1096,7 @@ Takten håndheves av MCP-serveren, ikke av denne teksten: `begin_sk_review` utst
 engangstoken for **ett** suksesskriterium, og `write_suksesskriterium` avvises uten et
 gyldig token. Du kan derfor ikke komme i forkant — følg oppskriften.
 
-⛔ **Forutsetning: lås dokumentet før løkka starter.** Kall `lock_document` med
+⛔ **Forutsetning i skrivemodus: lås dokumentet før løkka starter.** Kall `lock_document` med
 etterlevelsesdokumentasjonens UUID én gang (låsen gjelder hele sesjonen). `begin_sk_review`
 krever aktiv lås og feiler uten den.
 
@@ -1048,9 +1142,57 @@ status ved behov med `write_krav_status` (se steg 8). Etter alle krav: vis total
 
 **Hoppede-over SK-er røres ikke.**
 
+#### Lesemodus: gjennomgang til fil
+
+I lesemodus kan agenten ikke skrive til etterlevelsesløsningen. Gjennomgangen kjøres likevel
+på samme måte, én runde per suksesskriterium. Det som godkjennes, skrives til en fil som teamet
+legger inn manuelt i etterlevelsesløsningen.
+
+Opprett `besvarelser-E{nr}.md` (eller `besvarelser-{systemnavn}.md` for et nytt dokument) i
+arbeidsmappen før første SK.
+
+For hvert suksesskriterium:
+
+1. Hent kravteksten med `get_krav_for_gjennomgang` og `get_krav` (se presentasjonskontrakten).
+2. Vis kravets identifikator og navn, hensikt, SK-ets fullstendige beskrivelse og eventuell
+   eksisterende besvarelse ordrett. Legg din analyse og ditt forslag etter blokken, og avslutt
+   med `[G]odkjenn  [H]opp over  [R]ediger`.
+3. **STOPP. Vent på brukerens svar.**
+4. **G** → legg SK-et til i filen med en gang. **R** → la brukeren redigere, vis forslaget på
+   nytt, og legg det til i filen når brukeren lander på G. **H** → ingenting skrives.
+5. Gå til neste SK.
+
+Reglene for gjennomgangsløkka gjelder også her: ett SK om gangen, ingen «godkjenn alle», og
+IKKE_RELEVANT krever eksplisitt G.
+
+**Format på filen.** Begrunnelsen skal kunne limes rett inn i etterlevelsesløsningen (markdown,
+aldri HTML):
+
+```markdown
+## K{nr}.{v} {kravnavn}
+
+Foreslått krav-status: {UNDER_ARBEID | IKKE_RELEVANT}
+
+### SK {id}: {SK-navn}
+
+Agentens vurdering: {OPPFYLT | IKKE_OPPFYLT | UNDER_ARBEID | IKKE_RELEVANT}
+Godkjent av teamet: {dato}, {G | R}
+
+{begrunnelse}
+```
+
+Agentens vurdering er et forslag. Teamet velger status når de legger det inn i
+etterlevelsesløsningen, og kvitterer ut på samme måte som etter en gjennomgang i skrivemodus.
+
+Etter alle krav: vis total oppsummering og minn teamet på å legge inn forslagene til
+dokumentegenskaper fra rapporten. Et nytt dokument må teamet opprette selv i etterlevelsesløsningen
+før besvarelsene kan legges inn.
+
 
 
 ### Steg 8: Last opp per suksesskriterium under gjennomgangen
+
+Gjelder bare skrivemodus. I lesemodus skrives godkjente SK-er til fil i steg 7.
 
 Opplasting skjer løpende i steg 7 — ett suksesskriterium om gangen, ikke som en batch per krav
 eller en sluttbatch.
@@ -1078,8 +1220,10 @@ eller en sluttbatch.
      ikke skrive SK-er i det hele tatt.
    - Sikre at kravet står som under arbeid selv om ingen SK ble skrevet → `write_krav_status(UNDER_ARBEID)`.
 4. Fortsett til neste SK / neste krav i gjennomgangen.
-5. Oppdater dokumentegenskaper til slutt ved behov: `write_etterlevelse_dokumentasjon`
-   (f.eks. `prioritertKravNummer`, `irrelevansFor`, `behandlingIds`, `dpBehandlingIds`).
+5. Oppdater dokumentegenskaper ved behov: `write_etterlevelse_dokumentasjon`
+   (f.eks. `prioritertKravNummer`, `irrelevansFor`, `behandlingIds`, `dpBehandlingIds`). Skriv
+   bare forslag fra rapporten som bruker har godkjent, og som ikke allerede ble skrevet i
+   forberedelsen til steg 7.
 
 MCP-serveren håndterer optimistisk låsing (sesjonssporet versjonssjekk) og autentisering
 automatisk — du trenger ikke oppgi eller huske versjonsnummer.
@@ -1192,7 +1336,9 @@ verktøyene støtter ikke disse statusene direkte.
 ## Dokumentegenskaper (prioritert kravliste m.m.)
 
 Bruk MCP-verktøyene — ikke rå REST. `create_etterlevelse_dokumentasjon` oppretter nytt dokument
-(`etterlevelseNummer` og `etterlevelseDokumentVersjon` settes automatisk), og
+i steg 7 (skrivemodus). `etterlevelseNummer` og `etterlevelseDokumentVersjon` settes
+automatisk. I lesemodus oppretter teamet dokumentet selv, med feltene fra rapportens forslag
+til dokumentegenskaper. Verktøyet
 `write_etterlevelse_dokumentasjon` gjør en trygg partial update: den henter dokumentet, fjerner
 read-only-felter og fletter inn endringene dine. Du skal altså verken bygge POST-body manuelt
 eller vite hvilke felter som må strippes før PUT.
@@ -1318,5 +1464,8 @@ den utgjør en liten del av arbeidet.
 - Bevar ALLTID eksisterende begrunnelser ved oppdatering
 - Bruk gjennomgangsløkka i steg 7 for kvalitetssikring — teamet ser kravets hensikt, SK-beskrivelse og diff side om side
 - **Gjennomgangen er alltid én-og-én:** `begin_sk_review` → vis `presentasjon` → stopp → vent på G/H/R → skriv. Serveren avviser skriving uten gyldig token
+- **I lesemodus skriver gjennomgangen til fil**, ikke til etterlevelsesløsningen. Samme takt: ett SK, stopp, G/H/R
+- **Steg 3–6 skriver aldri til etterlevelsesløsningen.** Forslag til dokumentegenskaper samles i rapporten
+- **Et nytt dokument opprettes først i steg 7**, og bare i skrivemodus. Spør ikke om team eller organisasjon før det
 - Rapporten er ALLTID hovedleveransen – opplasting er et valgfritt tilleggssteg
 - ALDRI last opp til etterlevelsesløsningen uten eksplisitt godkjenning fra bruker etter teamgjennomgang
