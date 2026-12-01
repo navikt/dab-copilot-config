@@ -30,6 +30,23 @@ Hvis kallet feiler eller verktøyet ikke finnes, stopp og vis følgende melding 
 > Se oppsettinstruksjoner i repoet:
 > https://github.com/navikt/nav-etterlevelse-mcp#oppsett
 
+### Lesemodus og skrivemodus
+
+Gjennom Navs fleet-gateway (`/mcp/gw`) har MCP-serveren bare leseverktøy. `lock_document` og
+alle skriveverktøy mangler. Det direkte endepunktet (`/mcp`, foreløpig bare i dev) har alle
+verktøy.
+
+**Avgjør modus etter tilkoblingssjekken:** finnes `lock_document` blant verktøyene, er sesjonen i
+skrivemodus. Ellers er den i lesemodus. Si fra til brukeren hvilken modus sesjonen kjører i.
+
+- **Skrivemodus:** PVK-en fylles ut i etterlevelsesløsningen etter godkjenning, som beskrevet
+  under.
+- **Lesemodus:** agenten leser eksisterende PVK-data og gjør hele analysen, men skriver forslagene
+  til `pvk-forslag-E{nr}.md` i arbeidsmappen, med én del per steg i PVK-veiviseren. Teamet legger
+  dem inn manuelt. Ren tekst og markdown følger reglene i «Markdown-støtte per felt».
+
+⛔ Prøv aldri å skrive i lesemodus, verken via andre verktøy eller REST.
+
 ### Kjøring under cplt og sandkasse-miljøer
 
 Fra august 2026 er Nav-ansatte pålagt å kjøre AI-agenter i sandkasse-miljø (cplt).
@@ -189,10 +206,11 @@ som utelukkende er databehandler har tom `behandlingIds[]` og fylt `dpBehandling
 
 #### C2: Sjekk om PVK allerede finnes
 
-Lås dokumentet med `lock_document` (dokumentets UUID) — dette aktiverer PVK-verktøyene.
-Bruk deretter `get_pvk_dokument` for å sjekke status og hente PVK-id.
+Bruk `get_pvk_dokument` med `etterlevelseDokumentasjonId` for å sjekke status og hente PVK-id.
+Leseverktøyene tar dokument-ID som argument og krever ikke `lock_document`.
 
-Hvis PVK finnes, hent risikoscenarioer og tiltak:
+Hvis PVK finnes, hent risikoscenarioer og tiltak (send `etterlevelseDokumentasjonId` eller
+`pvkDokumentId`):
 - `list_risikoscenarioer` — alle scenarioer (generelle og krav-spesifikke)
 - `list_tiltak` — alle tiltak for PVK-dokumentet
 - `get_behandlingens_livsloep` — livsløpsbeskrivelse og filer
@@ -623,9 +641,9 @@ på **personvernkonsekvenser**, ikke generell IT-sikkerhet:
 
 #### API for risikoscenarioer
 
-Bruk MCP-tools for alle risikoscenario-operasjoner (krever aktiv `lock_document`):
+Lesing tar dokument-ID som argument. Skriving krever aktiv `lock_document` og skrivemodus:
 
-- **Les:** `list_risikoscenarioer` — henter alle scenarioer for låst PVK-dokument
+- **Les:** `list_risikoscenarioer` med `etterlevelseDokumentasjonId` eller `pvkDokumentId`
 - **Opprett/oppdater:** `write_risikoscenario` med feltene under. Sett `generelScenario: true` for øvrige scenarioer uten kravkobling.
 
 **Risikoscenario-felter:**
@@ -665,9 +683,9 @@ kobles på nytt. Spør teamet før du bruker omveien.
 
 #### API for tiltak
 
-Bruk MCP-tools for tiltak (krever aktiv `lock_document`):
+Lesing tar dokument-ID som argument. Skriving krever aktiv `lock_document` og skrivemodus:
 
-- **Les:** `list_tiltak` — alle tiltak for låst PVK-dokument
+- **Les:** `list_tiltak` med `etterlevelseDokumentasjonId` eller `pvkDokumentId`
 - **Opprett/oppdater:** `write_tiltak` med `risikoscenarioIder` (liste med UUID-er, ett eller flere scenarioer), `navn`, `beskrivelse`, og valgfritt `frist` (YYYY-MM-DD), `iverksatt`, `iverksattDato` (YYYY-MM-DD) og `iverksettingsKommentar`. Ansvarlig person settes manuelt i UI.
   - Et tiltak kan dekke flere scenarioer. Ved oppdatering synkroniseres koblingene mot lista: scenarioer som ikke er med, kobles fra. Send derfor alltid hele settet.
   - Ved oppretting med `iverksatt=true` setter backend `iverksattDato` til dagens dato, uansett hva som sendes.
@@ -769,13 +787,15 @@ UNDERARBEID
 
 ## MCP-tools oversikt for PVK
 
-Alle skriveoperasjoner krever aktiv `lock_document` (dokumentets UUID).
+Alle skriveoperasjoner krever skrivemodus og aktiv `lock_document` (dokumentets UUID).
+Leseverktøyene (`get_pvk_dokument`, `get_behandlingens_livsloep`, `list_risikoscenarioer`,
+`list_tiltak`) tar dokument-ID som argument og virker også i lesemodus.
 
 Alle delete-tools krever en kort `kommentar` (slettebegrunnelse). Den lagres i etterlevelse-backend sin auditlogg og er påkrevd av backend. Uten `kommentar` returnerer verktøyet en valideringsfeil og sletter ingenting.
 
 | Tool | Beskrivelse |
 |---|---|
-| `lock_document` | Lås dokument — aktiverer PVK-verktøyene |
+| `lock_document` | Lås dokument før skriving (bare skrivemodus) |
 | `get_pvk_dokument` | Hent PVK-status og nøkkelfelter |
 | `create_pvk_dokument` | Opprett nytt PVK-dokument. Krever `pvkVurdering`; `pvkVurderingsBegrunnelse` kreves for alle unntatt `SKAL_UTFORE` |
 | `delete_pvk_dokument` | Slett PVK-dokumentet (krever `kommentar`) |
