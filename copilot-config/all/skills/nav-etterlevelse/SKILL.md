@@ -636,7 +636,7 @@ Hvert **tiltak** har:
 
 **Bruk PVK-data til å:**
 - Svare på K114-suksesskriteriene (PVK gjennomført? Sendt til PVO? Godkjent?)
-- Berike begrunnelser med risikoscenarioer som er knyttet til kravene via `relevanteKravNummer`
+- Berike begrunnelser med risikoscenarioer som er knyttet til kravene via `relevanteKravNummer` (bare krav med PVK-tagg kan ha slike koblinger)
 - Verifisere at tiltak i PVK-en stemmer med det som er implementert i kode
 - Identifisere risikoer som bør adresseres i handlingspunkter
 

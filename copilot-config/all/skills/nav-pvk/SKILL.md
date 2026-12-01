@@ -593,15 +593,20 @@ Risikoscenarioer har to typer basert på `generelScenario`-feltet:
 
 | Type | `generelScenario` | Kravkobling | Når brukes det |
 |------|-------------------|-------------|----------------|
-| **Krav-spesifikt** | `false` | Ja (`relevanteKravNummer`) | Risiko knyttet direkte til et etterlevelseskrav |
+| **Krav-spesifikt** | `false` | Ja (`relevanteKravNummer`) | Risiko knyttet direkte til et etterlevelseskrav med PVK-tagg |
 | **Øvrig/generelt** | `true` | Nei (tom liste) | Helhetlig personvernrisiko som ikke hører under ett krav |
+
+**Bare krav med PVK-tagg kan kobles.** Et risikoscenario kan bare kobles til krav der minst én
+aktiv versjon har taggen `Personvernkonsekvensvurdering`. Backend og MCP-serveren avviser andre
+krav. Finn gyldige krav med `list_krav` og `tagger: ["Personvernkonsekvensvurdering"]`.
+Kobling er valgfri: hører risikoen ikke under et slikt krav, lagres den som øvrig scenario.
 
 **Øvrige scenarioer** er bevisst UTEN kravkobling — de beskriver risikoer som
 angår behandlingen som helhet (f.eks. «bruker havner på feil kontor»). Ikke forsøk
 å koble disse til krav med mindre teamet eksplisitt ønsker det.
 
-**Kryssreferanser i rapport:** Selv om generelle scenarioer ikke kobles formelt,
-bør rapporten notere hvilke krav de *tangerer*. Teamet kan da vurdere om referansen
+**Kryssreferanser i rapport:** Øvrige scenarioer og krav uten PVK-tagg kobles ikke formelt, men
+rapporten bør notere hvilke krav de *tangerer*. Teamet kan da vurdere om referansen
 bør nevnes i etterlevelseskravenes begrunnelser
 (f.eks. «Se PVK for risikovurdering av automatisk kontortilordning» i K107).
 
@@ -644,10 +649,19 @@ Bruk MCP-tools for alle risikoscenario-operasjoner (krever aktiv `lock_document`
   2. Vis tiltak som påvirkes og be om eksplisitt bekreftelse fra bruker, sammen med en kort begrunnelse for slettingen
   3. Tiltak som bare er koblet til dette scenarioet: slett med `delete_tiltak` (`tiltakId`, `kommentar`). Tiltak som også dekker andre scenarioer: fjern bare koblingen med `write_tiltak` (`tiltakId`, `navn`, `beskrivelse` og `risikoscenarioIder` uten dette scenarioet)
   4. Slett deretter scenarioet med `delete_risikoscenario` (`scenarioId`, `kommentar`)
-- **Koble krav:** `link_krav_to_risikoscenario` med `kravnummer` og liste av scenario-UUIDs
-- **Fjern kravkobling:** `unlink_krav_from_risikoscenario`
+- **Koble krav:** `link_krav_to_risikoscenario` med `kravnummer` og liste av scenario-UUIDs. Kravet må ha PVK-tagg. Avvises kravet, ikke velg et annet krav uten å spørre teamet.
+- **Fjern kravkobling:** `unlink_krav_from_risikoscenario`. Brukes også til å fjerne eldre koblinger til krav uten PVK-tagg, etter bekreftelse fra teamet.
 
 ⛔ **Kravkoblinger MÅ settes via `link_krav_to_risikoscenario`** — ikke som del av `write_risikoscenario`.
+
+#### Eldre koblinger til krav uten PVK-tagg
+
+Scenarioer kan ha koblinger fra før regelen kom. Backend avviser da oppdatering av scenarioet og
+nye koblinger til det. Vis teamet hvilke koblinger som er ugyldige (`list_risikoscenarioer`), og
+fjern dem med `unlink_krav_from_risikoscenario` etter bekreftelse. Har scenarioet flere ugyldige
+koblinger, avviser backend frakoblingen til feilen i navikt/etterlevelse er rettet. Omvei:
+`write_risikoscenario` med `generelScenario: true` fjerner alle koblingene, og gyldige krav må
+kobles på nytt. Spør teamet før du bruker omveien.
 
 #### API for tiltak
 
